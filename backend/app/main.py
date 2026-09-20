@@ -1,11 +1,30 @@
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from app.schemas import ChatRequest, SearchResponse, ChatResponse
 from app.crud import search_all_resources
 from app.db import get_connection
-from app.ai import generate_chat_response
+from app.ai import AIServiceUnavailable, generate_chat_response
 from fastapi.middleware.cors import CORSMiddleware
+from openai import APIError
+import psycopg2
+from contextlib import closing
 
 app = FastAPI()
+
+
+@app.exception_handler(psycopg2.Error)
+def database_error(_request, _error):
+    return JSONResponse(status_code=503, content={"detail": "Database unavailable"})
+
+
+@app.exception_handler(APIError)
+def ai_error(_request, _error):
+    return JSONResponse(status_code=503, content={"detail": "AI service unavailable"})
+
+
+@app.exception_handler(AIServiceUnavailable)
+def ai_configuration_error(_request, _error):
+    return JSONResponse(status_code=503, content={"detail": "AI service unavailable"})
 
 origins = [
     "http://localhost:3000",
@@ -41,22 +60,20 @@ def root():
 
 @app.get("/test-db")
 def test_db():
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT 1;")
-    result = cur.fetchone()
-    cur.close()
-    conn.close()
+    with closing(get_connection()) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1;")
+            result = cur.fetchone()
     return {"result": result}
 
 
-@app.post("/search")
+@app.post("/search", response_model=SearchResponse)
 def search(request: ChatRequest):
     results = search_all_resources(request.question)
     return {"results": results}
 
 
-@app.post("/chat")
+@app.post("/chat", response_model=ChatResponse)
 def chat(request: ChatRequest):
     resources = search_all_resources(request.question)
 

@@ -14,6 +14,8 @@ This repo is scaffolded as:
 ### Backend
 
 ```bash
-python backend/main.py
+cd backend
+pip install -r requirements.txt
+python -m uvicorn app.main:app --reload
 ```
 

@@ -1,10 +1,22 @@
 import os
+from functools import lru_cache
+from pathlib import Path
 from openai import OpenAI
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
-client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+
+class AIServiceUnavailable(Exception):
+    pass
+
+
+@lru_cache(maxsize=1)
+def get_client():
+    api_key = os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise AIServiceUnavailable("OPENAI_API_KEY is not configured")
+    return OpenAI(api_key=api_key, timeout=20.0, max_retries=1)
 
 
 def format_resources_for_prompt(resources):
@@ -15,9 +27,9 @@ def format_resources_for_prompt(resources):
             f"Resource {i}:\n"
             f"Name: {r.get('name', '')}\n"
             f"Type: {r.get('type', '')}\n"
-            f"Description: {r.get('description', '')}\n"
+            f"Description: {(r.get('description') or '')[:700]}\n"
             f"URL: {r.get('url', '')}\n"
-            f"Why matched: {r.get('why_matched', '')}"
+            f"Why matched: {(r.get('why_matched') or '')[:200]}"
         )
         lines.append(block)
 
@@ -58,7 +70,7 @@ Return your answer in clear English.
         prompt = f"""
     You are a helpful WashU student resource assistant.
 
-    our job is to help a student based only on the database results provided below.
+    Your job is to help a student based only on the database results provided below.
     Do not make up any resources that are not in the retrieved results.
     Do not make up any information that is not in the student's question.
     Do not make up any information that is not in the student's year or major.
@@ -87,7 +99,7 @@ Return your answer in clear English.
 
 
 def generate_ai_answer(prompt):
-    response = client.chat.completions.create(
+    response = get_client().chat.completions.create(
         model="gpt-4o-mini",
         messages=[
             {
@@ -102,9 +114,13 @@ def generate_ai_answer(prompt):
         temperature=0.3
     )
 
+    if not response.choices or not response.choices[0].message.content:
+        raise AIServiceUnavailable("The AI service returned an empty answer")
     return response.choices[0].message.content
 
 def generate_chat_response(year, major, question, resources, history = None):
+    if not resources:
+        return "I couldn't find a matching WashU resource. Try a more specific question."
     prompt = build_prompt(year, major, question, resources, history)
     answer = generate_ai_answer(prompt)
     return answer
